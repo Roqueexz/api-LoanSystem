@@ -19,6 +19,8 @@ DROP TABLE IF EXISTS notificacao_preferencia CASCADE;
 DROP TABLE IF EXISTS caixa_pessoal_meta CASCADE;
 DROP TABLE IF EXISTS caixa_pessoal_conta CASCADE;
 DROP TABLE IF EXISTS caixa_pessoal_movimentacao CASCADE;
+DROP TABLE IF EXISTS push_inscricao CASCADE;
+DROP TABLE IF EXISTS cofre_atividade CASCADE;
 DROP TABLE IF EXISTS caixa_pessoal_cofre CASCADE;
 DROP TABLE IF EXISTS caixa_pessoal CASCADE;
 DROP TABLE IF EXISTS Parcela CASCADE;
@@ -180,6 +182,28 @@ CREATE TABLE IF NOT EXISTS caixa_pessoal_cofre (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cofre_usuario ON caixa_pessoal_cofre(id_usuario);
+
+CREATE TABLE IF NOT EXISTS cofre_atividade (
+    id BIGSERIAL PRIMARY KEY,
+    id_usuario INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'saida')),
+    itens JSONB NOT NULL,
+    total_centavos BIGINT NOT NULL CHECK (total_centavos > 0),
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_cofre_atividade_usuario_data ON cofre_atividade (id_usuario, criado_em DESC, id DESC);
+ALTER TABLE cofre_atividade ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS push_inscricao (
+  id BIGSERIAL PRIMARY KEY,
+  id_usuario INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  inscricao JSONB NOT NULL,
+  horario TIME NOT NULL DEFAULT '09:00',
+  ultima_data DATE,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+ALTER TABLE push_inscricao ENABLE ROW LEVEL SECURITY;
 
 
 -- ============================================

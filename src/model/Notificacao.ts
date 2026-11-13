@@ -177,16 +177,8 @@ export default class Notificacao {
   private static async sincronizarNotificacoes(idUsuario: number): Promise<void> {
     const preferencias = await this.obterPreferencias(idUsuario);
 
-    if (preferencias.notificacoes_conta) {
-      await this.sincronizarContas(idUsuario);
-    }
-
     if (preferencias.notificacoes_parcela) {
       await this.sincronizarParcelas(idUsuario);
-    }
-
-    if (preferencias.notificacoes_meta) {
-      await this.sincronizarMetas(idUsuario);
     }
 
     if (preferencias.notificacoes_sistema) {
@@ -241,11 +233,11 @@ export default class Notificacao {
       SELECT p.id_parcela, p.data_vencimento, p.valor_esperado, p.numero_parcela, e.id_emprestimo
       FROM Parcela p
       JOIN Emprestimo e ON p.id_emprestimo = e.id_emprestimo
-      WHERE p.status_parcela = 'pendente' AND e.status_emprestimo = TRUE
+      WHERE p.data_pagamento IS NULL AND e.status_emprestimo = TRUE AND e.id_usuario = $1
       ORDER BY p.data_vencimento ASC
     `;
 
-    const resultado = await database.query(query);
+    const resultado = await database.query(query, [idUsuario]);
 
     for (const parcela of resultado.rows) {
       const vencimento = parcela.data_vencimento instanceof Date ? parcela.data_vencimento.toISOString().slice(0, 10) : parcela.data_vencimento;
@@ -253,7 +245,7 @@ export default class Notificacao {
       const dataVencimento = new Date(`${vencimento}T00:00:00`);
       const diff = Math.round((dataVencimento.getTime() - hoje.getTime()) / (1000 * 60 * 60 * 24));
 
-      if (diff > 7 || diff < 0) continue;
+      if (diff > 7) continue;
 
       await this.inserirOuAtualizar(idUsuario, {
         codigo: `parcela-${parcela.id_parcela}`,
@@ -263,7 +255,7 @@ export default class Notificacao {
         prioridade: diff < 0 ? 'alta' : 'media',
         canal: 'in_app',
         data_vencimento: vencimento,
-        link: '/emprestimos',
+        link: `/emprestimos/${parcela.id_emprestimo}`,
       });
     }
   }

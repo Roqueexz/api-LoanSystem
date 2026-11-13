@@ -12,9 +12,36 @@ import { DatabaseModel } from "./DatabaseModel.js";
 const database = new DatabaseModel().pool;
 
 // Cédulas válidas — imutável, definido uma vez
-const CEDULAS_VALIDAS = [200, 100, 50, 20, 10, 5, 2];
+const CEDULAS_VALIDAS = [200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.25, 0.1, 0.05, 0.01];
 
 export default class CaixaPessoal {
+
+    static async movimentarCofre(idUsuario: number, tipo: 'entrada' | 'saida', itens: { valor: number; quantidade: number }[]) {
+        const client = await database.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query('SELECT pg_advisory_xact_lock($1, $2)', [17321, idUsuario]);
+            for (const item of itens) {
+                const atual = await client.query('SELECT quantidade FROM caixa_pessoal_cofre WHERE id_usuario = $1 AND valor_cedula = $2 FOR UPDATE', [idUsuario, item.valor]);
+                const quantidade = Number(atual.rows[0]?.quantidade ?? 0) + (tipo === 'entrada' ? item.quantidade : -item.quantidade);
+                if (quantidade < 0) throw new Error('SALDO_INSUFICIENTE');
+                await client.query(`INSERT INTO caixa_pessoal_cofre (id_usuario, valor_cedula, quantidade, atualizado_em)
+                    VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+                    ON CONFLICT (id_usuario, valor_cedula) DO UPDATE SET quantidade = EXCLUDED.quantidade, atualizado_em = CURRENT_TIMESTAMP`, [idUsuario, item.valor, quantidade]);
+            }
+            const total = itens.reduce((soma, item) => soma + Math.round(item.valor * 100) * item.quantidade, 0);
+            await client.query('INSERT INTO cofre_atividade (id_usuario, tipo, itens, total_centavos) VALUES ($1, $2, $3::jsonb, $4)', [idUsuario, tipo, JSON.stringify(itens), total]);
+            await client.query('COMMIT');
+        } catch (error) {
+            await client.query('ROLLBACK');
+            throw error;
+        } finally { client.release(); }
+    }
+
+    static async listarAtividadesCofre(idUsuario: number) {
+        const resultado = await database.query('SELECT id, tipo, itens, total_centavos, criado_em FROM cofre_atividade WHERE id_usuario = $1 ORDER BY criado_em DESC, id DESC LIMIT 100', [idUsuario]);
+        return resultado.rows;
+    }
 
     // ─── COFRE: OBTER ──────────────────────────────────────────────────
     static async obterCofre(id_usuario: number): Promise<CofreFisicoDTO> {
@@ -53,9 +80,9 @@ export default class CaixaPessoal {
             }));
 
             const total = cedulas.reduce(
-                (acc, c) => acc + c.valor_cedula * c.quantidade,
+                (acc, c) => acc + Math.round(c.valor_cedula * 100) * c.quantidade,
                 0
-            );
+            ) / 100;
 
             logger.info({ id_usuario, total }, '[CaixaPessoal] Cofre obtido');
 

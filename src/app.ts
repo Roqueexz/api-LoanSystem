@@ -2,6 +2,7 @@ import "./config/env.js";
 import { server } from "./server.js";
 import { DatabaseModel } from "./model/DatabaseModel.js";
 import logger from "./services/Logger.js";
+import { PushService } from "./services/PushService.js";
 
 const port = Number(process.env.PORT) || 3333;
 const NODE_ENV = process.env.NODE_ENV || "development";
@@ -26,6 +27,7 @@ async function iniciarServidor() {
         }
 
         server.listen(port, "0.0.0.0", () => {
+            PushService.iniciar();
 
             logger.info(
                 {

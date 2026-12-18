@@ -10,7 +10,7 @@ Os dois repositórios publicam a partir de `deploy`. Faça o rollout na ordem Su
 
 ## Render
 
-1. Configure o serviço existente para `deploy`, com build `npm ci --include=dev && npm run build`, início `npm start` e health check `/api/health`. Preserve as variáveis do banco e o segredo JWT do ambiente. Use o host, porta, usuário e banco mostrados em **Connect** no Supabase.
+1. Configure o serviço existente para `deploy`, com build `npm run build` (o prebuild executa `npm ci --include=dev` no Render), início `npm start` e health check `/api/health`. Preserve as variáveis do banco e o segredo JWT do ambiente. Use o host, porta, usuário e banco mostrados em **Connect** no Supabase.
 2. Inclua `https://interface-loan-system.vercel.app` em `FRONTEND_URL` se a variável estiver configurada no painel. Ela sobrescreve o padrão do código. Inclua domínios adicionais ou um endereço específico de preview quando necessário.
 3. Para notificações, configure as chaves VAPID no Render e mantenha a API em execução durante o horário dos avisos. Use chaves estáveis para preservar as inscrições dos aparelhos.
 4. Após publicar a API, confira `/api/health` e verifique, com uma conta de teste, a agenda e a leitura do histórico do cofre.

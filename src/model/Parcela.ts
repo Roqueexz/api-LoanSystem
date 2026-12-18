@@ -1,12 +1,13 @@
 import type ParcelaDTO from '../interface/ParcelaDTO.js';
 import type EmprestimoDTO from '../interface/EmprestimoDTO.js';
 import type pg from 'pg';
-import CalculadoraFinanceira from '../services/CalculadoraFinanceira.js';
+import Juros from '../services/Juros.js';
 import { adicionarMeses, isDataValida } from '../services/Utilitario.js';
 import CaixaPessoal from './CaixaPessoal.js';
 import { DatabaseModel } from "./DatabaseModel.js";
 
-const database = new DatabaseModel().pool;type Executor = pg.Pool | pg.PoolClient;
+const database = new DatabaseModel().pool;
+type Executor = pg.Pool | pg.PoolClient;
 
 export default class Parcela {
   private static toDTO(row: any): ParcelaDTO {
@@ -37,87 +38,40 @@ export default class Parcela {
   static async gerarParcelas(
     emprestimo: EmprestimoDTO & { id_emprestimo: number },
     executor: Executor = database,
-  ): Promise<boolean> {
-    return Parcela.gerarParcelasRestantes(emprestimo, 1, executor);
-  }
-
-  static async gerarParcelasRestantes(
-    emprestimo: EmprestimoDTO & { id_emprestimo: number },
-    aPartirDe: number,
-    executor: Executor = database,
+    pagas: { numero_parcela: number; valor_pago: string | number }[] = [],
   ): Promise<boolean> {
     try {
-      const {
-        id_emprestimo,
-        num_parcelas,
-        valor_emprestimo,
-        valor_parcela: valorParcelaInformado,
-        juros,
-        tipo_juros,
-        data_emprestimo
-      } = emprestimo;
-
-      if (!isDataValida(data_emprestimo)) {
-        throw new Error('Data do emprestimo invalida.');
+      const { id_emprestimo, num_parcelas, valor_emprestimo, juros, tipo_juros, data_emprestimo } = emprestimo;
+      if (!isDataValida(data_emprestimo)) throw new Error('Data do emprestimo invalida.');
+      const calculo = Juros.calcularParcelas(valor_emprestimo, juros, num_parcelas, tipo_juros as 'simples' | 'compostos');
+      const total = Math.round(calculo.valorFinal * 100);
+      const baseInformada = Math.round((emprestimo.valor_parcela || calculo.valorParcelaBase) * 100);
+      if (baseInformada !== Math.round(calculo.valorParcelaBase * 100) && Math.abs(baseInformada * num_parcelas - total) > 1) {
+        throw new Error('Soma das parcelas diverge do valor do contrato com juros.');
       }
-
-      let montante = valor_emprestimo;
-      if (tipo_juros === 'simples') {
-        montante = valor_emprestimo * (1 + (juros / 100) * num_parcelas);
-      } else {
-        montante = valor_emprestimo * Math.pow(1 + juros / 100, num_parcelas);
+      const quitadas = new Set(pagas.map(p => p.numero_parcela));
+      if (pagas.some(p => p.numero_parcela > num_parcelas)) {
+        throw new Error('Nao e possivel reduzir o prazo e excluir uma parcela já paga.');
       }
-
-      let valorParcelaBase: number;
-
-      if (valorParcelaInformado && valorParcelaInformado > 0) {
-        const validacao = CalculadoraFinanceira.validarSomaParcelas(
-          montante,
-          valorParcelaInformado,
-          num_parcelas,
-          0.01
-        );
-
-        if (!validacao.valido) {
-          throw new Error(
-            `Soma das parcelas (${(valorParcelaInformado * num_parcelas).toFixed(2)}) ` +
-            `nao confere com o valor total com juros (${montante.toFixed(2)}). ` +
-            `Sugestao: R$ ${validacao.sugestao?.toFixed(2)} por parcela.`
-          );
-        }
-
-        valorParcelaBase = valorParcelaInformado;
-      } else {
-        valorParcelaBase = CalculadoraFinanceira.calcularValorParcela(
-          montante,
-          num_parcelas,
-          juros,
-          tipo_juros as 'simples' | 'compostos'
-        );
-        valorParcelaBase = Math.round(valorParcelaBase * 100) / 100;
+      const restante = total - pagas.reduce((soma, p) => soma + Math.round(Number(p.valor_pago) * 100), 0);
+      const quantidade = num_parcelas - quitadas.size;
+      if (restante < quantidade || (!quantidade && restante !== 0)) {
+        throw new Error('Soma das parcelas incompatível com o saldo e os pagamentos registrados.');
       }
-
-      const ultimaParcela = CalculadoraFinanceira.ajustarUltimaParcela(
-        montante,
-        valorParcelaBase,
-        num_parcelas,
-        juros,
-        tipo_juros as 'simples' | 'compostos'
-      );
-
-      const dataBase = new Date(data_emprestimo);
-
-      for (let numero = aPartirDe; numero <= num_parcelas; numero++) {
-        const vencimento = adicionarMeses(dataBase, numero);
-        const valor = (numero === num_parcelas) ? ultimaParcela : valorParcelaBase;
-
+      if (!quantidade) return true;
+      let base = pagas.length ? Math.round(restante / quantidade) : baseInformada;
+      if (restante - base * (quantidade - 1) < 1) base = Math.floor(restante / quantidade);
+      let pendentes = quantidade;
+      for (let numero = 1; numero <= num_parcelas; numero++) {
+        if (quitadas.has(numero)) continue;
+        const vencimento = adicionarMeses(new Date(data_emprestimo), numero);
+        pendentes -= 1;
+        const centavos = pendentes === 0 ? restante - base * (quantidade - 1) : base;
         await executor.query(
-          `INSERT INTO Parcela (id_emprestimo, numero_parcela, valor_esperado, data_vencimento, status_parcela)
-           VALUES ($1, $2, $3, $4, 'pendente')`,
-          [id_emprestimo, numero, valor, vencimento]
+          'INSERT INTO parcela (id_emprestimo, numero_parcela, valor_esperado, data_vencimento, status_parcela) VALUES ($1, $2, $3, $4, $5)',
+          [id_emprestimo, numero, centavos / 100, vencimento, 'pendente']
         );
       }
-
       return true;
     } catch (error) {
       console.error('[ParcelaModel] Erro ao gerar parcelas:', error);
@@ -127,7 +81,7 @@ export default class Parcela {
 
   static async contarPagas(id_emprestimo: number, executor: Executor = database): Promise<number> {
     const res = await executor.query(
-      `SELECT COUNT(*)::int AS total FROM Parcela WHERE id_emprestimo = $1 AND status_parcela = 'PAGA'`,
+      `SELECT COUNT(*)::int AS total FROM Parcela WHERE id_emprestimo = $1 AND (data_pagamento IS NOT NULL OR LOWER(status_parcela) IN ('paga', 'pago'))`,
       [id_emprestimo],
     );
     return res.rows[0]?.total ?? 0;
@@ -135,7 +89,7 @@ export default class Parcela {
 
   static async excluirParcelasPendentes(id_emprestimo: number, executor: Executor = database): Promise<void> {
     await executor.query(
-      `DELETE FROM Parcela WHERE id_emprestimo = $1 AND status_parcela = 'pendente'`,
+      `DELETE FROM Parcela WHERE id_emprestimo = $1 AND data_pagamento IS NULL AND LOWER(status_parcela) NOT IN ('paga', 'pago')`,
       [id_emprestimo],
     );
   }
@@ -209,6 +163,21 @@ export default class Parcela {
     }
   }
 
+  private static async obterParaPagamento(client: pg.PoolClient, id: number, usuario: number) {
+    // Serializa baixas, estornos e alterações do cronograma de um mesmo contrato.
+    await client.query(
+      'SELECT id_emprestimo FROM emprestimo WHERE id_usuario=$2 AND id_emprestimo=(SELECT id_emprestimo FROM parcela WHERE id_parcela=$1) FOR UPDATE',
+      [id, usuario]
+    );
+    const {rows} = await client.query(
+      `SELECT p.numero_parcela, p.valor_esperado, e.id_emprestimo, e.num_parcelas, c.nome, c.sobrenome,
+              (p.data_pagamento IS NOT NULL OR LOWER(p.status_parcela) IN ('pago','paga')) AS paga
+       FROM parcela p JOIN emprestimo e USING (id_emprestimo) JOIN cliente c ON c.id_cliente=e.id_cliente
+       WHERE p.id_parcela=$1 AND e.id_usuario=$2 FOR UPDATE OF p`, [id, usuario]
+    );
+    return rows[0];
+  }
+
  static async marcarComoPaga(id_parcela: number, data_pagamento?: Date, id_usuario: number = 1): Promise<boolean> {
   console.log('[DEBUG] marcarComoPaga - id_parcela:', id_parcela, 'id_usuario:', id_usuario);
   const client = await database.connect();
@@ -216,15 +185,11 @@ export default class Parcela {
   try {
     await client.query('BEGIN');
 
-    const infoRes = await client.query(
-      `SELECT p.numero_parcela, p.valor_esperado, e.id_emprestimo, e.num_parcelas, c.nome, c.sobrenome
-       FROM Parcela p
-       JOIN Emprestimo e ON p.id_emprestimo = e.id_emprestimo
-       JOIN Cliente c ON e.id_cliente = c.id_cliente
-       WHERE p.id_parcela = $1`,
-      [id_parcela]
-    );
-    console.log('[DEBUG] marcarComoPaga - infoRes:', infoRes.rows);
+    const info = await Parcela.obterParaPagamento(client, id_parcela, id_usuario);
+      if (!info || info.paga) {
+        await client.query('COMMIT');
+        return Boolean(info);
+      }
 
     const dtPagto = data_pagamento ?? new Date();
 
@@ -248,8 +213,7 @@ export default class Parcela {
 
     const id_emprestimo = updateRes.rows[0].id_emprestimo;
 
-    if (infoRes.rows.length > 0) {
-      const info = infoRes.rows[0];
+    {
       const nomeCliente = `${info.nome} ${info.sobrenome}`;
       const desc = `Recebimento da Parcela ${info.numero_parcela}/${info.num_parcelas} do Emprestimo #${id_emprestimo} - ${nomeCliente}`;
 
@@ -297,14 +261,11 @@ export default class Parcela {
     try {
       await client.query('BEGIN');
 
-      const infoRes = await client.query(
-        `SELECT p.numero_parcela, p.valor_esperado, e.id_emprestimo, c.nome, c.sobrenome
-         FROM Parcela p
-         JOIN Emprestimo e ON p.id_emprestimo = e.id_emprestimo
-         JOIN Cliente c ON e.id_cliente = c.id_cliente
-         WHERE p.id_parcela = $1`,
-        [id_parcela]
-      );
+      const info = await Parcela.obterParaPagamento(client, id_parcela, id_usuario);
+      if (!info || !info.paga) {
+        await client.query('COMMIT');
+        return Boolean(info);
+      }
 
       const query = `
         UPDATE Parcela
@@ -327,8 +288,7 @@ export default class Parcela {
         [id_emprestimo]
       );
 
-      if (infoRes.rows.length > 0) {
-        const info = infoRes.rows[0];
+      {
         const nomeCliente = `${info.nome} ${info.sobrenome}`;
         const desc = `Estorno da Parcela ${info.numero_parcela} do Emprestimo #${id_emprestimo} - ${nomeCliente}`;
 

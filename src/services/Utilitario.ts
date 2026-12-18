@@ -55,7 +55,11 @@ export function adicionarDias(data: Date | undefined | null, dias: number): Date
  */
 export function adicionarMeses(data: Date, meses: number): Date {
   const resultado = new Date(data);
+  const dia = resultado.getDate();
+  resultado.setDate(1);
   resultado.setMonth(resultado.getMonth() + meses);
+  const ultimoDia = new Date(resultado.getFullYear(), resultado.getMonth() + 1, 0).getDate();
+  resultado.setDate(Math.min(dia, ultimoDia));
   return resultado;
 }
 

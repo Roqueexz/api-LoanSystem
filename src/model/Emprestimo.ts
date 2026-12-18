@@ -353,57 +353,34 @@ export default class Emprestimo {
     const client = await database.connect();
 
     try {
-      if (id_usuario !== undefined) {
-        const checkQuery = `
-          SELECT id_emprestimo FROM Emprestimo
-          WHERE id_emprestimo = $1 AND id_usuario = $2
-        `;
-        const checkRes = await client.query(checkQuery, [emprestimo.getIdEmprestimo(), id_usuario]);
-        if (checkRes.rows.length === 0) {
-          return false;
-        }
+      await client.query('BEGIN');
+      const registro = await client.query(
+        'SELECT * FROM emprestimo WHERE id_emprestimo=$1 AND ($2::int IS NULL OR id_usuario=$2) FOR UPDATE',
+        [emprestimo.getIdEmprestimo(), id_usuario ?? null]
+      );
+      if (!registro.rowCount) {
+        await client.query('ROLLBACK');
+        return false;
       }
-
-      const atual = await Emprestimo.listarEmprestimo(emprestimo.getIdEmprestimo());
-      if (!atual) return false;
-
-      if (!isDataValida(emprestimo.getDataEmprestimo())) {
-        throw new Error('Data do emprestimo invalida.');
-      }
-
+      const atual = Emprestimo.toDTO(registro.rows[0]);
+      if (!isDataValida(emprestimo.getDataEmprestimo())) throw new Error('Data do emprestimo invalida.');
+      const calculo = Juros.calcularParcelas(emprestimo.getValorEmprestimo(), emprestimo.getJuros(),
+        emprestimo.getNumParcelas(), emprestimo.getTipoJuros() as 'simples' | 'compostos');
+      emprestimo.setValorParcela(Number((emprestimo.getValorParcela() || calculo.valorParcelaBase).toFixed(2)));
       const parcelasAlteradas =
         atual.num_parcelas !== emprestimo.getNumParcelas() ||
+        atual.valor_emprestimo !== emprestimo.getValorEmprestimo() ||
+        atual.juros !== emprestimo.getJuros() ||
+        atual.tipo_juros !== emprestimo.getTipoJuros() ||
         atual.valor_parcela !== emprestimo.getValorParcela() ||
-        new Date(atual.data_emprestimo).getTime() !== emprestimo.getDataEmprestimo().getTime();
-
-      await client.query('BEGIN');
-
+        new Date(atual.data_emprestimo).toDateString() !== emprestimo.getDataEmprestimo().toDateString();
       if (parcelasAlteradas) {
-        const pagas = await Parcela.contarPagas(emprestimo.getIdEmprestimo(), client);
-
-        if (emprestimo.getNumParcelas() < pagas) {
-          throw new Error(
-            `Nao e possivel reduzir para ${emprestimo.getNumParcelas()} parcelas: ${pagas} ja foram pagas.`,
-          );
-        }
-
         await Parcela.excluirParcelasPendentes(emprestimo.getIdEmprestimo(), client);
-        await Parcela.gerarParcelasRestantes(
-          Emprestimo.toParcelaInput(emprestimo, emprestimo.getIdEmprestimo()),
-          pagas + 1,
-          client,
+        const pagas = await client.query(
+          'SELECT numero_parcela, valor_pago FROM parcela WHERE id_emprestimo=$1 FOR UPDATE',
+          [emprestimo.getIdEmprestimo()]
         );
-
-        const parcelas = await Parcela.listarPorEmprestimo(emprestimo.getIdEmprestimo());
-        if (parcelas && parcelas.length > 0) {
-          const primeiraParcela = parcelas[0];
-          if (primeiraParcela && primeiraParcela.valor_parcela !== undefined) {
-            await client.query(
-              `UPDATE Emprestimo SET valor_parcela = $1 WHERE id_emprestimo = $2`,
-              [primeiraParcela.valor_parcela, emprestimo.getIdEmprestimo()]
-            );
-          }
-        }
+        await Parcela.gerarParcelas(Emprestimo.toParcelaInput(emprestimo, emprestimo.getIdEmprestimo()), client, pagas.rows);
       }
 
       // Se o status mudou para quitado (status_emprestimo === false), quitar parcelas pendentes e registrar entradas

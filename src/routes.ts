@@ -12,6 +12,8 @@ import ParcelaController from "./controller/ParcelaController.js";
 import CaixaController from "./controller/CaixaController.js";
 import CaixaPessoalController from "./controller/CaixaPessoalController.js";
 import CalendarioController from "./controller/CalendarioController.js";
+import AgendaController from "./controller/AgendaController.js";
+import { PushService } from "./services/PushService.js";
 import NotificacaoController from "./controller/NotificacaoController.js";
 import { AuthController } from "./controller/AuthController.js";
 import UsuarioController from "./controller/UsuarioController.js";
@@ -31,6 +33,10 @@ import { SaldoSchema } from "./schemas/SaldoSchema.js";
 
 const router = Router();
 const authController = new AuthController();
+router.get("/api/agenda/parcelas", Auth.verifyToken, AgendaController.listar);
+router.get("/api/push/chave", Auth.verifyToken, PushService.chave);
+router.post("/api/push/inscricao", Auth.verifyToken, PushService.inscrever);
+router.delete("/api/push/inscricao", Auth.verifyToken, PushService.desinscrever);
 
 // ============================================
 // ROTA INICIAL, HEALTH & AUTENTICAÇÃO
@@ -247,22 +253,9 @@ router.get(
   Auth.verifyToken,
   CaixaPessoalController.obterCofre,
 );
-router.patch(
-  "/api/caixa-pessoal/cofre/:valor_cedula",
-  Auth.verifyToken,
-  CaixaPessoalController.atualizarCedula,
-);
-router.post(
-  "/api/caixa-pessoal/cofre/conciliacao",
-  Auth.verifyToken,
-  upload.single("foto"),
-  CaixaPessoalController.conciliarCofre,
-);
-router.get(
-  "/api/caixa-pessoal/cofre/conciliacoes",
-  Auth.verifyToken,
-  CaixaPessoalController.listarConciliacoes,
-);
+router.get("/api/caixa-pessoal/cofre/atividades", Auth.verifyToken, CaixaPessoalController.listarAtividadesCofre);
+router.post("/api/caixa-pessoal/cofre/atividades", Auth.verifyToken, CaixaPessoalController.movimentarCofre);
+
 
 // Sprint 3: Movimentações
 router.get(

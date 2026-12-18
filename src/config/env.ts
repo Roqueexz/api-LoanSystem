@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import dotenv from "dotenv";
 import path from "path";
 import fs from "fs";
@@ -27,6 +28,10 @@ if (!process.env.DB_HOST) {
   console.warn(`[env] AVISO: DB_HOST não definido. Verifique .env.${NODE_ENV} ou .env`);
 }
 
+if ((NODE_ENV === "production" || process.env.RENDER === "true") && !process.env.JWT_SECRET) {
+  throw new Error("Configure JWT_SECRET antes de iniciar a API em produção.");
+}
+
 export const ENV = {
   NODE_ENV,
   PORT: Number(process.env.PORT) || 3333,
@@ -35,7 +40,7 @@ export const ENV = {
   DB_NAME: process.env.DB_NAME || "LoanSystem",
   DB_USER: process.env.DB_USER || "postgres",
   DB_PASSWORD: process.env.DB_PASSWORD || "admin",
-  JWT_SECRET: process.env.JWT_SECRET || "sistemaLoan1984",
+  JWT_SECRET: process.env.JWT_SECRET || randomBytes(32).toString("hex"),
   // FRONTEND_URL pode ser lista separada por vírgula (CORS multi-origem)
   FRONTEND_URL: process.env.FRONTEND_URL || "",
 };

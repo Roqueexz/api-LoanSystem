@@ -3,11 +3,9 @@ import { type Request, type Response, type NextFunction } from 'express';
 import Usuario from '../model/Usuario.js';
 import logger from '../services/Logger.js';
 import { isEmailValido, isStringValida } from '../services/Utilitario.js';
-import dotenv from 'dotenv';
+import { ENV } from "../config/env.js";
 
-dotenv.config();
-
-const SECRET = process.env.JWT_SECRET || 'sistemaLoan1984';
+const SECRET = ENV.JWT_SECRET;
 
 interface JwtPayload {
     id: number;
@@ -79,7 +77,6 @@ export class Auth {
                 usuario.role
             );
 
-            console.log('[DEBUG AUTH] Login realizado com sucesso. ID:', usuario.id_usuario, 'Email:', usuario.email);
 
             logger.info({ userId: usuario.id_usuario, email: usuario.email }, 'Login realizado com sucesso');
 
@@ -99,7 +96,6 @@ export class Auth {
     }
 
     static generateToken(id: number, nome: string, email: string, role: string): string {
-        console.log('[DEBUG AUTH] Gerando token para ID:', id, 'Role:', role);
         return jwt.sign(
             { id, nome, email, role },
             SECRET,
@@ -121,13 +117,13 @@ export class Auth {
         jwt.verify(token, SECRET, async (err, decoded) => {
             if (err) {
                 if (err.name === 'TokenExpiredError') {
-                    logger.warn({ token }, 'Token expirado');
+                    logger.warn('Token expirado');
                     return res.status(401).json({
                         message: "Token expirado, faca o login novamente",
                         auth: false
                     });
                 } else {
-                    logger.warn({ token }, 'Token invalido');
+                    logger.warn('Token invalido');
                     return res.status(401).json({
                         message: "Token invalido, faca o login",
                         auth: false
@@ -155,18 +151,16 @@ export class Auth {
 
             const currentTime = Math.floor(Date.now() / 1000);
             if (currentTime > exp) {
-                logger.warn({ token }, 'Token expirado');
+                logger.warn('Token expirado');
                 return res.status(401).json({
                     message: "Token expirado, faca o login novamente",
                     auth: false
                 });
             }
 
-            console.log('[DEBUG AUTH] Token verificado - ID do usuario:', id);
 
             try {
                 const usuario = await Usuario.buscarPorId(id);
-                console.log('[DEBUG AUTH] Usuario encontrado no DB:', usuario ? 'Sim' : 'Nao');
                 
                 if (!usuario || usuario.ativo === false) {
                     logger.warn({ id }, 'Acesso negado: conta suspensa ou inexistente');
@@ -177,7 +171,6 @@ export class Auth {
                 }
 
                 (req as any).usuario = { ...(decoded as JwtPayload), role: usuario.role };
-                console.log('[DEBUG AUTH] Usuario injetado no req:', (req as any).usuario);
                 
                 next();
             } catch (dbErr) {

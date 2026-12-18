@@ -63,14 +63,18 @@ class Juros {
       ? this.calcularSimples(valorEmprestimo, taxaJuros, parcelas)
       : this.calcularCompostos(valorEmprestimo, taxaJuros, parcelas);
 
-    const valorParcelaBase = Number((resultado.valorParcela).toFixed(2));
-    const somaParcelas = valorParcelaBase * (parcelas - 1);
-    const ultimaParcela = Number((resultado.valorFinal - somaParcelas).toFixed(2));
+    const totalCentavos = Math.round(resultado.valorFinal * 100);
+    let baseCentavos = Math.round(totalCentavos / parcelas);
+    if (totalCentavos - baseCentavos * (parcelas - 1) < 1) {
+      baseCentavos = Math.floor(totalCentavos / parcelas);
+    }
+    const valorParcelaBase = baseCentavos / 100;
+    const ultimaParcela = (totalCentavos - baseCentavos * (parcelas - 1)) / 100;
 
     return {
       ...resultado,
       valorParcelaBase,
-      ultimaParcela: ultimaParcela > 0 ? ultimaParcela : valorParcelaBase,
+      ultimaParcela,
     };
   }
 }

@@ -47,7 +47,7 @@ async function iniciarServidor() {
                 `Banco: ${process.env.DB_NAME} @ ${process.env.DB_HOST}:${process.env.DB_PORT}`
             );
 
-            const corsLog = process.env.FRONTEND_URL || (NODE_ENV === "production" ? "https://interface-loansystem.vercel.app" : "http://localhost:5173 (dev)");
+            const corsLog = process.env.FRONTEND_URL || (NODE_ENV === "production" ? "https://interface-loan-system.vercel.app" : "http://localhost:5173 (dev)");
             console.log(`CORS permitido: ${corsLog}`);
         });
 

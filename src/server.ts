@@ -21,6 +21,11 @@ const allowedOrigins = rawOrigins.length > 0 ? rawOrigins : defaultOrigins;
 
 const server = express();
 
+// No Render, considere apenas o salto do proxy imediatamente anterior à API.
+if (process.env.RENDER === "true") {
+    server.set("trust proxy", 1);
+}
+
 const corsOptions: cors.CorsOptions = {
     origin: (origin, callback) => {
         // Requests sem origin (mobile, curl, health check) são permitidos
